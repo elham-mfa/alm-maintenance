@@ -56,7 +56,7 @@ input[type=text]{font:500 18px/1.4 Tajawal,Tahoma,Arial,sans-serif;min-height:48
     <label class="f">اسم الدورة<input type="text" id="term" value="الدورة الرابعة لعام 2026 م"></label>
     <label class="f">التاريخ<input type="text" id="date" value="24/12/2026" inputmode="numeric" dir="ltr"></label>
     <label class="f" id="parts-box">الأجزاء<input type="text" id="parts"></label>
-    <div class="choice" id="count"><button type="button" data-n="5" aria-pressed="true">5 طالبات</button><button type="button" data-n="12" aria-pressed="false">12 طالبة</button></div>
+    <div class="choice" id="count"><button type="button" data-n="5" aria-pressed="true">5 طالبات</button><button type="button" data-n="14" aria-pressed="false">14 طالبة</button></div>
     <button type="button" class="main" id="make" disabled>توليد الشهادات</button>
   </section>
   <section id="out" hidden>
@@ -84,14 +84,14 @@ const KINDS = {
   parts: {title: 'مقررات الأجزاء', parts: '16-30', f: {name: [X(880), Y(90), S(55), S(780), 'right', NAME, RED, 400], parts: [X(959), Y(176), S(41), S(150), 'center', BODY, RED], grade: [X(452), Y(172), S(43), S(140), 'center', BODY, GREEN], mark: [X(238), Y(172), S(43), S(84), 'center', BODY, GREEN], ...foot(190, 718, 1274, 722)}},
   jam: {title: 'جمع أجزاء', parts: 'خمسة عشر جزءاً (16-30)', f: {name: [X(880), Y(90), S(55), S(780), 'right', NAME, RED, 400], parts: [X(1014), Y(172), S(43), S(440), 'center', BODY, RED], grade: [X(383), Y(172), S(43), S(155), 'center', BODY, GREEN], mark: [X(138), Y(172), S(43), S(64), 'center', BODY, GREEN], ...foot(190, 718, 1274, 722)}}
 };
-const PEOPLE = [['أمل عبد الرحمن المثال', 97], ['إيمان محمد المثال', 88], ['بشرى أحمد المثال', 100], ['فاطمة الزهراء عبد الرحمن محمد المثال التجريبي', 82], ['جنى المثال', 91], ['حلا يوسف المثال', 95], ['دعاء محمود المثال', 85], ['رنا إبراهيم المثال', 90], ['ريم حسن المثال', 93], ['زينب علي المثال', 80], ['سلمى نور الدين المثال', 89], ['شهد عمر المثال', 96]];
-const grade = m => m >= 96 ? 'ممتاز' : m >= 91 ? 'جيد جداً' : m >= 85 ? 'جيد' : '';   // قاعدة التطبيق، ولا تقدير تحت 85
+const PEOPLE = [['أمل عبد الرحمن المثال', 97], ['إيمان محمد المثال', 88], ['بشرى أحمد المثال', 100], ['فاطمة الزهراء عبد الرحمن محمد المثال التجريبي', 86], ['جنى المثال', 91], ['حلا يوسف المثال', 95], ['دعاء محمود المثال', 83], ['رنا إبراهيم المثال', 90], ['ريم حسن المثال', 93], ['زينب علي المثال', 80], ['سلمى نور الدين المثال', 89], ['شهد عمر المثال', 96], ['صفاء سعيد المثال', 98], ['ضحى طارق المثال', 87]];
+const grade = m => m >= 96 ? 'ممتاز' : m >= 91 ? 'جيد جداً' : m >= 85 ? 'جيد' : '';   // قاعدة التطبيق، ولا شهادة تحت 85
 const ar = s => String(s).replace(/[0-9]/g, d => '٠١٢٣٤٥٦٧٨٩'[d]);
 const LTR = s => '\u2066' + s + '\u2069';
 // كما في شهادات الدورة السابقة: السنة في اليسار ثم الشهر ثم اليوم
 const arDate = s => LTR(ar(s.trim().split('/').reverse().join('/')));
 
-let kind = 'jam', count = 5, tpl = null, certs = [], urls = [], sent = 0, busy = false;
+let kind = 'jam', count = 5, tpl = null, certs = [], who = [], urls = [], sent = 0, busy = false;
 const say = t => { $('status').textContent = t; };
 const press = (box, b) => box.querySelectorAll('button').forEach(o => o.setAttribute('aria-pressed', String(o === b)));
 
@@ -114,7 +114,7 @@ function draw([name, mark]){
   for (const f in k.f) if (v[f]) put(x, W, H, k.f[f], v[f]);
   return new Promise((ok, no) => c.toBlob(b => { c.width = c.height = 0; b ? ok(b) : no(new Error('blob')); }, 'image/jpeg', .9));
 }
-function show(i){ $('big').src = urls[i]; $('big').alt = 'شهادة ' + PEOPLE[i][0]; }
+function show(i){ $('big').src = urls[i]; $('big').alt = 'شهادة ' + who[i][0]; }
 function clearOut(){ urls.forEach(u => URL.revokeObjectURL(u)); urls = []; certs = []; sent = 0; $('out').hidden = true; }
 function setKind(k){
   kind = k; tpl = null; $('tpl').value = ''; clearOut(); $('make').disabled = true;
@@ -124,13 +124,13 @@ function setKind(k){
 async function make(){
   if (!tpl || busy) return;
   busy = true; $('make').disabled = true; clearOut();
-  const t0 = performance.now(), out = [], used = tpl;
+  const t0 = performance.now(), out = [], used = tpl, all = PEOPLE.slice(0, count), list = all.filter(q => grade(q[1])), none = all.length - list.length;
   try {
-    for (let i = 0; i < count; i++) { say(`جارٍ توليد الشهادة ${i + 1} من ${count}…`); out.push(new File([await draw(PEOPLE[i])], `certificate-${i + 1}.jpg`, {type: 'image/jpeg'})); if (tpl !== used) return; }
-    certs = out; urls = out.map(f => URL.createObjectURL(f));
-    $('thumbs').replaceChildren(...urls.map((u, i) => { const b = document.createElement('button'), m = new Image(); b.type = 'button'; m.src = u; m.alt = PEOPLE[i][0]; b.append(m); b.onclick = () => show(i); return b; }));
+    for (let i = 0; i < list.length; i++) { say(`جارٍ توليد الشهادة ${i + 1} من ${list.length}…`); out.push(new File([await draw(list[i])], `certificate-${i + 1}.jpg`, {type: 'image/jpeg'})); if (tpl !== used) return; }
+    certs = out; who = list; urls = out.map(f => URL.createObjectURL(f));
+    $('thumbs').replaceChildren(...urls.map((u, i) => { const b = document.createElement('button'), m = new Image(); b.type = 'button'; m.src = u; m.alt = who[i][0]; b.append(m); b.onclick = () => show(i); return b; }));
     show(0); $('out').hidden = false; drawSend();
-    $('info').textContent = `${out.length} ${out.length > 10 ? 'شهادة' : 'شهادات'}، الحجم ${(out.reduce((s, f) => s + f.size, 0) / 1048576).toFixed(1)} ميغابايت، ومدة التوليد ${((performance.now() - t0) / 1000).toFixed(1)} ثانية. اضغطي أي صورة صغيرة لتكبيرها.`;
+    $('info').textContent = `${out.length} ${out.length > 10 ? 'شهادة' : 'شهادات'}، الحجم ${(out.reduce((s, f) => s + f.size, 0) / 1048576).toFixed(1)} ميغابايت، ومدة التوليد ${((performance.now() - t0) / 1000).toFixed(1)} ثانية.${none ? ` عدد من لا شهادة لهن (العلامة أقل من 85): ${none}.` : ''} اضغطي أي صورة صغيرة لتكبيرها.`;
     say('الشهادات جاهزة. راجعيها ثم اضغطي الإرسال.');
   } catch (e) { say(`لم يكتمل التوليد (${e.name}).`); }
   finally { busy = false; $('make').disabled = !tpl; }
