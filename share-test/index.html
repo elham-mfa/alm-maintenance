@@ -53,9 +53,13 @@ button:focus-visible,.pick:focus-within{outline:3px solid var(--gold);outline-of
     <label class="pick">أو اختاري شهادات من جهازك<input type="file" id="own" accept="image/*" multiple></label>
     <p class="muted" id="cert-info">جارٍ التجهيز…</p>
     <div class="thumbs" id="thumbs"></div>
-    <div class="stack" id="batches"></div>
+    <p><strong>الطريقة الأولى: صور منفصلة</strong></p>
+    <button type="button" class="main" id="cert-send" disabled>إرسال الشهادات</button>
+    <button type="button" id="cert-restart" hidden>البدء من الشهادة الأولى</button>
+    <p><strong>الطريقة الثانية: ملف واحد لكل الشهادات</strong></p>
+    <button type="button" class="main" id="pdf-send" disabled>إرسال ملف PDF واحد</button>
+    <p><strong>البديل اليدوي</strong></p>
     <button type="button" id="cert-save" disabled>تحميل الشهادات</button>
-    <button type="button" id="cert-all" hidden>تجربة إرسال الكل دفعة واحدة</button>
     <p class="muted">الصور التي تختارينها تبقى على جهازك ولا تُرفع إلى أي مكان.</p>
   </section>
 
@@ -67,7 +71,7 @@ const BATCH = 10;               // حد Chrome لكل مشاركة
 const FONT = 'Tajawal, Tahoma, Arial, sans-serif';
 const FIRST = ['أمل','إيمان','بشرى','تسنيم','جنى','حلا','دعاء','رنا','ريم','زينب','سلمى','شهد','صفاء','ضحى','عبير','غنى','فرح','لينا','مريم','هدى'];
 const LAST = ['المثال','التجربة'];
-let marksFile = null, certs = [], certRun = 0, marksRun = 0;
+let marksFile = null, pdfFile = null, certs = [], sent = 0, certRun = 0, marksRun = 0;
 
 const say = t => { $('status').textContent = t; };
 const names = n => Array.from({length:n}, (_, i) => FIRST[i % 20] + ' ' + LAST[Math.floor(i / 20)]).sort((a, b) => a.localeCompare(b, 'ar'));
@@ -119,12 +123,14 @@ function drawCert(name, i){
 
 const canSend = files => !!(navigator.canShare && navigator.share && navigator.canShare({files}));
 async function send(files, label){
-  if (!canSend(files)) { say(`هذا الجهاز أو المتصفح لا يدعم إرسال ${label} مباشرة. استعملي زر التحميل.`); return; }
+  if (!canSend(files)) { say(`هذا الجهاز أو المتصفح لا يدعم إرسال ${label} مباشرة. استعملي زر التحميل.`); return false; }
   try {
     await navigator.share({files});
-    say(`سُلّمت ${label} إلى التطبيق الذي اخترتِه. تأكدي من وصول الصور في واتساب.`);
+    say(`تم تسليم ${label} إلى التطبيق الذي اخترتِه. تأكدي من الوصول في واتساب.`);
+    return true;
   } catch (e) {
     say(e.name === 'AbortError' ? 'أُغلقت قائمة المشاركة دون إرسال.' : `لم يُقبل إرسال ${label} (${e.name}).`);
+    return false;
   }
 }
 async function save(files){
@@ -151,21 +157,54 @@ function showCerts(files){
   $('cert-info').textContent = `${files.length} صورة، الحجم ${mb.toFixed(1)} ميغابايت`;
   $('thumbs').querySelectorAll('img').forEach(i => URL.revokeObjectURL(i.src));
   $('thumbs').replaceChildren(...files.map((f, i) => { const m = new Image(); m.alt = 'شهادة ' + (i + 1); m.src = URL.createObjectURL(f); return m; }));
-  const parts = [];
-  for (let i = 0; i < files.length; i += BATCH) parts.push([i, files.slice(i, i + BATCH)]);
-  $('batches').replaceChildren(...parts.map(([i, part]) => {
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'main';
-    b.textContent = parts.length === 1 ? 'إرسال الشهادات' : part.length === 1 ? `إرسال الشهادة ${i + 1}` : `إرسال الشهادات من ${i + 1} إلى ${i + part.length}`;
-    b.onclick = () => send(part, part.length === 1 ? 'الشهادة' : `الشهادات (${part.length})`);
-    return b;
-  }));
-  $('cert-save').disabled = !files.length; $('cert-all').hidden = files.length <= BATCH;
+  sent = 0; drawSend();
+  $('cert-save').disabled = !files.length;
+  return buildPdf(files);
+}
+// زر واحد يتقدم بعد كل دفعة، لأن المتصفح يشترط ضغطة لكل مشاركة
+function drawSend(){
+  const n = certs.length, to = Math.min(sent + BATCH, n), b = $('cert-send');
+  b.disabled = !n || sent >= n;
+  b.textContent = sent >= n && n ? 'انتهى إرسال الشهادات' : n <= BATCH ? 'إرسال الشهادات' : sent + 1 === to ? `إرسال الشهادة ${to}` : `إرسال الشهادات من ${sent + 1} إلى ${to}`;
+  $('cert-restart').hidden = !sent;
+}
+async function sendNext(){
+  const list = certs, part = list.slice(sent, sent + BATCH);
+  if (await send(part, `الشهادات (${part.length})`) && list === certs) { sent += part.length; drawSend(); }
+}
+// ملف PDF بسيط: صفحة لكل صورة، بلا مكتبات
+async function buildPdf(files){
+  const run = certRun; pdfFile = null; $('pdf-send').disabled = true;
+  try {
+    const enc = new TextEncoder(), out = [], pos = []; let len = 0;
+    const put = d => { const u = typeof d === 'string' ? enc.encode(d) : d; out.push(u); len += u.length; };
+    const obj = (id, ...parts) => { pos[id] = len; put(id + ' 0 obj\n'); parts.forEach(put); put('\nendobj\n'); };
+    put('%PDF-1.4\n');
+    obj(1, '<</Type/Catalog/Pages 2 0 R>>');
+    obj(2, `<</Type/Pages/Count ${files.length}/Kids[${files.map((_, i) => 3 + i * 3 + ' 0 R').join(' ')}]>>`);
+    for (let i = 0; i < files.length; i++) {
+      const bmp = await createImageBitmap(files[i]), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      const [c, x] = canvas(Math.round(bmp.width * k), Math.round(bmp.height * k));
+      x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+      const jpg = new Uint8Array(await (await toFile(c, 'p.jpg')).arrayBuffer());
+      if (run !== certRun) return;
+      const w = c.width / 2, h = c.height / 2, id = 3 + i * 3, draw = `q ${w} 0 0 ${h} 0 0 cm /I Do Q`;
+      obj(id, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${w} ${h}]/Resources<</XObject<</I ${id + 1} 0 R>>>>/Contents ${id + 2} 0 R>>`);
+      obj(id + 1, `<</Type/XObject/Subtype/Image/Width ${c.width}/Height ${c.height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpg.length}>>stream\n`, jpg, '\nendstream');
+      obj(id + 2, `<</Length ${draw.length}>>stream\n${draw}\nendstream`);
+    }
+    const start = len;
+    put(`xref\n0 ${pos.length}\n0000000000 65535 f \n` + pos.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join(''));
+    put(`trailer<</Size ${pos.length}/Root 1 0 R>>\nstartxref\n${start}\n%%EOF`);
+    pdfFile = new File(out, 'certificates.pdf', {type: 'application/pdf'});
+    $('pdf-send').disabled = false;
+  } catch (e) { if (run === certRun) say(`تعذّر تجهيز ملف PDF (${e.name}).`); }
 }
 async function buildCerts(n){
   const run = ++certRun, out = [], who = names(n);
-  $('batches').replaceChildren(); $('cert-save').disabled = true; $('cert-all').hidden = true; $('cert-info').textContent = 'جارٍ التجهيز…';
+  certs = []; sent = 0; drawSend(); $('pdf-send').disabled = $('cert-save').disabled = true; $('cert-info').textContent = 'جارٍ التجهيز…';
   for (let i = 0; i < n; i++) { out.push(await toFile(drawCert(who[i], i), `certificate-${i + 1}.jpg`)); if (run !== certRun) return; }
-  showCerts(out);
+  await showCerts(out);
 }
 
 $('rows').onclick = e => { const b = e.target.closest('button'); if (b) { press($('rows'), b); buildMarks(+b.dataset.n); } };
@@ -174,7 +213,9 @@ $('own').onchange = e => { const f = [...e.target.files]; if (f.length) { certRu
 $('marks-send').onclick = () => send([marksFile], 'صورة العلامات');
 $('marks-save').onclick = () => save([marksFile]);
 $('cert-save').onclick = () => save(certs);
-$('cert-all').onclick = () => send(certs, `كل الشهادات (${certs.length}) دفعة واحدة`);
+$('cert-send').onclick = sendNext;
+$('cert-restart').onclick = () => { sent = 0; drawSend(); };
+$('pdf-send').onclick = () => send([pdfFile], 'ملف الشهادات');
 
 (async () => {
   // الخط يجب أن يكون جاهزاً قبل الرسم، ولا ننتظره أكثر من 4 ثوانٍ
